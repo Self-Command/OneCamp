@@ -5,7 +5,7 @@
 #          the same command again.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 EMAIL_ARG="${1:-${EMAIL:-}}"
