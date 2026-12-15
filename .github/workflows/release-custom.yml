@@ -111,7 +111,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: backend
-          file: deploy/Dockerfile.backend
+          file: backend/deploy/Dockerfile.backend
           platforms: ${{ steps.config.outputs.platform }}
           load: true
           tags: ${{ steps.config.outputs.go_image }}
@@ -124,7 +124,6 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: frontend
-          file: Dockerfile
           platforms: ${{ steps.config.outputs.platform }}
           load: true
           tags: ${{ steps.config.outputs.web_image }}
@@ -145,7 +144,6 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: backend/other-services/collaboration-service
-          file: Dockerfile
           platforms: ${{ steps.config.outputs.platform }}
           load: true
           tags: ${{ steps.config.outputs.collab_image }}
@@ -156,7 +154,6 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: backend/livekit-agent
-          file: Dockerfile
           platforms: ${{ steps.config.outputs.platform }}
           load: true
           tags: ${{ steps.config.outputs.agent_image }}
@@ -167,7 +164,6 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: backend/other-services/code-runner
-          file: Dockerfile
           platforms: ${{ steps.config.outputs.platform }}
           load: true
           tags: ${{ steps.config.outputs.code_runner_image }}
