@@ -42,9 +42,12 @@ cp livekit.yaml.sample "$OUT/livekit.yaml.sample"
 for d in migrations ch-docker emqx livekit-agent other-services; do
   cp -R "$d" "$OUT/$d"
 done
+mkdir -p "$OUT/deploy" "$OUT/scripts"
+cp deploy/domains.env "$OUT/deploy/domains.env"
+cp scripts/render-domains.sh "$OUT/scripts/render-domains.sh"
 echo "${VERSION:-source}" > "$OUT/version.txt"
 
 echo "ready: $OUT"
 echo "next, on your server in that directory:"
-echo "  make install EMAIL=you@example.com            # free address, no DNS needed"
-echo "  make install EMAIL=you@example.com DOMAIN=example.com   # your own domain"
+echo "  edit deploy/domains.env, point DNS at this server, then:"
+echo "  make install EMAIL=you@example.com"

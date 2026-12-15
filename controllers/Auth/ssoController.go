@@ -754,17 +754,6 @@ func lookupOrProvision(ctx context.Context, email, username, method string) (*us
 	return user, landing, nil
 }
 
-// planLocked refuses a sign-in method the plan leaves out (helpers/planFeatures.go).
-// A browser flow lands back on the sign-in page with the reason, the same way a
-// full seat plan does; an API caller gets the JSON 403.
-func planLocked(w http.ResponseWriter, r *http.Request, f helpers.PlanFeature, browser bool) bool {
-	if helpers.PlanAllows(f) {
-		return false
-	}
-	if browser {
-		http.Redirect(w, r, authService.SignInErrorURL("plan_required", helpers.PlanRequiredMessage(f)), http.StatusFound)
-	} else {
-		helpers.WritePlanRequired(w, f)
-	}
-	return true
-}
+// planLocked is retained only for source compatibility with the sign-in
+// handlers. This build has no plan gate, so every sign-in method is allowed.
+func planLocked(http.ResponseWriter, *http.Request, helpers.PlanFeature, bool) bool { return false }

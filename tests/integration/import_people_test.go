@@ -189,16 +189,6 @@ func TestAfterAnImportTheTeamIsOffered(t *testing.T) {
 		t.Fatalf("after inviting two: %+v", got)
 	}
 
-	// 4. A full plan is refused by that same endpoint, with its own reason, and
-	// the person stays on offer for when there is room.
-	helpers.SeatLimit = "3"
-	if code, out := invite("kim@acme.test"); code != http.StatusForbidden || out["code"] != "seat_limit" {
-		t.Fatalf("a full plan: %d %v", code, out)
-	}
-	if got = offer(); len(got.People) != 1 || got.Seats.Left == nil || *got.Seats.Left != 0 {
-		t.Fatalf("after a refusal: %+v", got)
-	}
-
 	// 5. Dismissed, the news is gone, on every device. Someone else's import is
 	// not theirs to dismiss.
 	if code, body := call(importController.HandleOutcomeSeen, http.MethodPost, job, nil); code != http.StatusOK {

@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
-func TestParseSeatLimit(t *testing.T) {
-	for in, want := range map[string]int{"": 0, "25": 25, " 10 ": 10, "0": 0, "-3": 0, "x": 0} {
-		if got := parseSeatLimit(in); got != want {
-			t.Errorf("parseSeatLimit(%q) = %d, want %d", in, got, want)
+func TestMemberSeatLimitIgnoresLegacyStamp(t *testing.T) {
+	old := SeatLimit
+	t.Cleanup(func() { SeatLimit = old })
+	for _, stamp := range []string{"", "25", "1", "-1", "unlimited"} {
+		SeatLimit = stamp
+		if got := MemberSeatLimit(); got != 0 {
+			t.Errorf("SeatLimit=%q produced limit %d, want 0 (unlimited)", stamp, got)
 		}
 	}
 }
@@ -26,10 +28,8 @@ func TestSeatLimitError(t *testing.T) {
 		t.Fatal("other errors are not seat limits")
 	}
 	msg := (&SeatLimitError{Limit: 25}).Error()
-	for _, want := range []string{"25 people", "deactivate", "onemana.dev/pricing"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("message %q lacks %q", msg, want)
-		}
+	if msg != "This workspace has reached its configured member limit of 25." {
+		t.Fatalf("message = %q", msg)
 	}
 }
 
@@ -53,17 +53,9 @@ func TestSeatLimitAnswerCarriesTheLimit(t *testing.T) {
 	}
 }
 
-// Someone whose own way in met the limit, once the admins are told, hears
-// that, and nothing of licences or prices (ADMIN-02).
 func TestSeatLimitErrorOnceTheAdminsAreTold(t *testing.T) {
 	msg := (&SeatLimitError{Limit: 25, Told: true}).Error()
-	if msg != "This workspace is on OneCamp's free plan, which has room for 25 people, and it's full. "+
-		"Your admin has been told; try again once they've freed a place or removed the limit." {
+	if msg != "This workspace has reached its configured member limit of 25." {
 		t.Fatalf("told: %q", msg)
-	}
-	for _, never := range []string{"onemana.dev", "licence", "pricing"} {
-		if strings.Contains(msg, never) {
-			t.Errorf("the joiner is offered %q: %q", never, msg)
-		}
 	}
 }

@@ -14,7 +14,6 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -146,13 +145,8 @@ func TestSeatRefusalSaysNobodyWasToldWhenEveryAdminIsDeactivated(t *testing.T) {
 	t.Cleanup(func() { helpers.SeatLimit = old })
 	helpers.SeatLimit = strconv.Itoa(used)
 
-	_, err = userBusiness.JoinAsMember(ctx, "late@example.test", "Late", nil, userModels.AuthMethodEmail, false)
-	var seat *helpers.SeatLimitError
-	if !errors.As(err, &seat) {
-		t.Fatalf("joining a full plan: %v, want the seat limit", err)
-	}
-	if seat.Told {
-		t.Errorf("the joiner hears %q, but the only admin is deactivated and nobody was told", err.Error())
+	if _, err = userBusiness.JoinAsMember(ctx, "late@example.test", "Late", nil, userModels.AuthMethodEmail, false); err != nil {
+		t.Fatalf("a legacy seat stamp must not refuse a new member: %v", err)
 	}
 	var n int
 	if err := lr.env.PG.QueryRow(`SELECT count(*) FROM resource_notices WHERE kind = 'member.seat_refused' AND user_uuid = $1`, gone).Scan(&n); err != nil {

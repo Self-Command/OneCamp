@@ -45,7 +45,6 @@ import (
 	"github.com/akashc777/OneCamp/initializers/firebaseInit"
 	"github.com/akashc777/OneCamp/initializers/opensearchInit"
 	"github.com/akashc777/OneCamp/initializers/postgresInit"
-	customMiddleware "github.com/akashc777/OneCamp/middleware"
 	dgraphStruct "github.com/akashc777/OneCamp/models/dgraph"
 	dgraphModels "github.com/akashc777/OneCamp/models/dgraph/Activity"
 	userModels "github.com/akashc777/OneCamp/models/postgres/User"
@@ -407,28 +406,27 @@ func TestDocEventsTellTheRightPeopleOnce(t *testing.T) {
 		}
 	})
 
-	t.Run("on the free plan the log is read, not exported", func(t *testing.T) {
+	t.Run("audit export is never plan gated", func(t *testing.T) {
 		old := helpers.SeatLimit
 		helpers.SeatLimit = "25"
 		defer func() { helpers.SeatLimit = old }()
 		rec := httptest.NewRecorder()
 		settingsController.GetAuditLog(rec, httptest.NewRequest(http.MethodGet, "/admin/audit-log?category=docs", nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"doc.shared"`) || !strings.Contains(rec.Body.String(), `"docs"`) {
-			t.Errorf("reading the docs category on the free plan: %d %.200s", rec.Code, rec.Body.String())
+			t.Errorf("reading the docs category: %d %.200s", rec.Code, rec.Body.String())
 		}
 		rec = httptest.NewRecorder()
-		customMiddleware.RequirePlan(helpers.FeatureAuditExport)(http.HandlerFunc(settingsController.ExportAuditLog)).
-			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/audit-log/export?category=docs", nil))
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "licence") {
-			t.Errorf("exporting on the free plan: %d %.200s", rec.Code, rec.Body.String())
+		settingsController.ExportAuditLog(rec, httptest.NewRequest(http.MethodGet, "/admin/audit-log/export?category=docs", nil))
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "plan_required") {
+			t.Errorf("audit export was refused: %d %.200s", rec.Code, rec.Body.String())
 		}
 		src, err := os.ReadFile(filepath.Join("..", "..", "router", "router.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, line := range strings.Split(string(src), "\n") {
-			if strings.Contains(line, `"/audit-log"`) && strings.Contains(line, "RequirePlan") {
-				t.Errorf("reading the log is behind a plan: %s", strings.TrimSpace(line))
+			if strings.Contains(line, "RequirePlan") {
+				t.Errorf("a route is still behind a commercial plan: %s", strings.TrimSpace(line))
 			}
 		}
 	})

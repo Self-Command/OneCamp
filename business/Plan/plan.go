@@ -1,13 +1,8 @@
 package business
 
-// What this workspace is on, in one answer for every screen that shows it:
-// the Plan page, the seat meter, the limit notes, the locked company
-// controls and the plan card. Before it, three screens read GET /admin/seats
-// and each typed its own idea of the answer; /admin/seats is now this.
-//
-// The server knows the plan only from its stamps (helpers.SeatLimit,
-// helpers.ReleaseVersion) and whether OneCamp Cloud runs it. It holds no
-// licence key or email, so it never claims one.
+// What this workspace is on, in one answer for every screen that shows it.
+// This build has no commercial plan tiers: every workspace is unlimited and
+// every company control is included.
 
 import (
 	"context"
@@ -18,12 +13,12 @@ import (
 	"github.com/akashc777/OneCamp/helpers"
 )
 
-// The plan kinds.
+// The historical plan kinds, kept for older clients.
 const (
-	KindFree     = "free"     // the free release: a seat limit, no company controls
-	KindLicensed = "licensed" // a release built without the seat stamp
-	KindCloud    = "cloud"    // OneCamp Cloud runs it
-	KindSource   = "source"   // built from source (AGPL): no stamps, no limit
+	KindFree     = "free"
+	KindLicensed = "licensed"
+	KindCloud    = "cloud"
+	KindSource   = "source"
 )
 
 // Plan is GET /admin/plan's answer. used, limit, upgrade_url, free_plan and
@@ -54,7 +49,8 @@ type Release struct {
 	Edition string `json:"edition"`
 }
 
-// Links are the ways past the free plan, from the server.
+// Links is kept in the response shape for older clients. All values are empty
+// because this build has no paid upgrade destinations.
 type Links struct {
 	Licence string `json:"licence"`
 	Cloud   string `json:"cloud"`
@@ -72,7 +68,7 @@ var (
 // Current is this workspace's plan. A failed member count is an error, never
 // a made-up number.
 func Current(ctx context.Context) (Plan, error) {
-	used, limit, err := seatUsage(ctx)
+	used, _, err := seatUsage(ctx)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -80,38 +76,19 @@ func Current(ctx context.Context) (Plan, error) {
 	running := strings.TrimSpace(helpers.ReleaseVersion)
 	controls := make([]Control, 0, len(helpers.CompanyControls))
 	for _, f := range helpers.CompanyControls {
-		controls = append(controls, Control{Key: f, Included: helpers.PlanAllows(f)})
+		controls = append(controls, Control{Key: f, Included: true})
 	}
 	return Plan{
-		Plan:       kindOf(managed, helpers.MemberSeatLimit(), running),
+		Plan:       KindSource,
 		Used:       used,
-		Limit:      limit,
-		FreePlan:   helpers.OnFreePlan(),
-		Locked:     helpers.LockedFeatures(),
+		Limit:      0,
+		FreePlan:   false,
+		Locked:     []helpers.PlanFeature{},
 		Controls:   controls,
 		Release:    Release{Running: running, Edition: helpers.ReleaseLine(running)},
 		Managed:    managed,
 		Hosting:    whereHosted(),
-		UpgradeURL: helpers.PlanUpgradeURL,
-		Links: Links{
-			Licence: helpers.PlanLicenceURL,
-			Cloud:   helpers.PlanCloudURL,
-			Account: helpers.PlanAccountURL,
-			Pricing: helpers.PlanPricingURL,
-		},
+		UpgradeURL: "",
+		Links:      Links{},
 	}, nil
-}
-
-// kindOf names the plan from what the server knows. Cloud first: a Cloud
-// workspace is never "free" whatever its binary says. Pure.
-func kindOf(managed bool, seatLimit int, release string) string {
-	switch {
-	case managed:
-		return KindCloud
-	case seatLimit > 0:
-		return KindFree
-	case strings.TrimSpace(release) != "":
-		return KindLicensed
-	}
-	return KindSource
 }

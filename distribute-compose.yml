@@ -382,7 +382,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    image: go_service_onecamp_onemana:1.0
+    image: ${GO_SERVICE_IMAGE:-go_service_onecamp_onemana:1.0}
     restart: always
     # The container's configuration, passed in rather than built in.
     #
@@ -505,7 +505,7 @@ services:
   go-worker:
     logging: *default-logging
     profiles: ["workers"]
-    image: go_service_onecamp_onemana:1.0
+    image: ${GO_SERVICE_IMAGE:-go_service_onecamp_onemana:1.0}
     restart: always
     env_file:
       - .env
@@ -603,7 +603,7 @@ services:
     profiles: ["code-execution"]
     build:
       context: ./other-services/code-runner
-    image: onecamp/code-runner:latest
+    image: ${CODE_RUNNER_IMAGE:-onecamp/code-runner:latest}
     # runtime: runsc            # <- enable gVisor if installed (recommended)
     restart: unless-stopped
     environment:
@@ -750,6 +750,7 @@ services:
     build:
       context: ./livekit-agent
       dockerfile: Dockerfile
+    image: ${AGENT_IMAGE:-onecamp/agent:local}
     restart: unless-stopped
     environment:
       - LIVEKIT_URL=ws://livekit:7880
@@ -857,10 +858,17 @@ services:
   web:
     profiles: ["web"]
     build:
-      context: https://github.com/OneMana-Soft/OneCamp-fe.git#${WEB_BRANCH:-main}
+      context: ${WEB_BUILD_CONTEXT:-https://github.com/Self-Command/OneCamp-fe.git#ai}
       args:
-        ONECAMP_DOMAIN: ${FE_DOMAIN:-}
-    image: onecamp_web:local
+        ONECAMP_DOMAIN: ${PARENT_DOMAIN:-}
+        WORKSPACE_HOST: ${WORKSPACE_HOST:-}
+        API_HOST: ${API_HOST:-}
+        MQTT_HOST: ${MQTT_HOST:-}
+        COLLAB_HOST: ${COLLAB_HOST:-}
+        FILES_HOST: ${FILES_HOST:-}
+        RTC_HOST: ${RTC_HOST:-}
+        TURN_HOST: ${TURN_HOST:-}
+    image: ${WEB_IMAGE:-onecamp_web:local}
     restart: always
     labels:
       - traefik.enable=true
@@ -1009,6 +1017,7 @@ services:
     build:
       context: ./other-services/collaboration-service
       dockerfile: Dockerfile
+    image: ${COLLAB_IMAGE:-onecamp/collaboration-service:local}
     restart: unless-stopped
     environment:
       - PORT=1234

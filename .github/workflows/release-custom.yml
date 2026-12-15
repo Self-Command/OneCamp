@@ -1,0 +1,319 @@
+name: Release custom full stack
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag, for example v2.82.0-custom.1"
+        required: true
+        default: v2.82.0-custom.1
+        type: string
+      platform:
+        description: "Docker image platform"
+        required: true
+        default: linux/amd64
+        type: choice
+        options:
+          - linux/amd64
+          - linux/arm64
+  push:
+    tags:
+      - "v*-custom.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-custom-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build all custom images and publish release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out backend fork
+        uses: actions/checkout@v4
+        with:
+          path: backend
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid release tag: $tag" >&2; exit 1; }
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve domains, images and frontend commit
+        id: config
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          platform="${INPUT_PLATFORM:-linux/amd64}"
+          arch="${platform#linux/}"
+          rendered="$(bash backend/scripts/render-domains.sh backend/deploy/domains.env)"
+          declare -A hosts=()
+          while IFS= read -r line; do
+            key="${line%%=*}"
+            value="${line#*=}"
+            hosts["$key"]="$value"
+            case "$key" in
+              PARENT_DOMAIN|WORKSPACE_HOST|API_HOST|MQTT_HOST|COLLAB_HOST|FILES_HOST|RTC_HOST|TURN_HOST)
+                echo "$key=$value" >> "$GITHUB_ENV"
+                ;;
+            esac
+          done <<< "$rendered"
+          frontend_ref="$(tr -d '[:space:]' < backend/deploy/frontend.ref)"
+          [[ "$frontend_ref" =~ ^[0-9a-f]{40}$ ]] || { echo "deploy/frontend.ref must be a 40-character commit SHA" >&2; exit 1; }
+          {
+            echo "platform=$platform"
+            echo "arch=$arch"
+            echo "frontend_ref=$frontend_ref"
+            echo "parent_domain=${hosts[PARENT_DOMAIN]}"
+            echo "workspace_host=${hosts[WORKSPACE_HOST]}"
+            echo "api_host=${hosts[API_HOST]}"
+            echo "mqtt_host=${hosts[MQTT_HOST]}"
+            echo "collab_host=${hosts[COLLAB_HOST]}"
+            echo "files_host=${hosts[FILES_HOST]}"
+            echo "rtc_host=${hosts[RTC_HOST]}"
+            echo "turn_host=${hosts[TURN_HOST]}"
+            echo "go_image=onecamp/go-service:${RELEASE_TAG}"
+            echo "web_image=onecamp/web:${RELEASE_TAG}"
+            echo "collab_image=onecamp/collaboration-service:${RELEASE_TAG}"
+            echo "agent_image=onecamp/agent:${RELEASE_TAG}"
+            echo "code_runner_image=onecamp/code-runner:${RELEASE_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out frontend fork at pinned commit
+        uses: actions/checkout@v4
+        with:
+          repository: Self-Command/OneCamp-fe
+          ref: ${{ steps.config.outputs.frontend_ref }}
+          path: frontend
+          persist-credentials: false
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend Go image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: deploy/Dockerfile.backend
+          platforms: ${{ steps.config.outputs.platform }}
+          load: true
+          tags: ${{ steps.config.outputs.go_image }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.release_tag }}
+          cache-from: type=gha,scope=go-service
+          cache-to: type=gha,mode=max,scope=go-service
+
+      - name: Build Chinese web image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: Dockerfile
+          platforms: ${{ steps.config.outputs.platform }}
+          load: true
+          tags: ${{ steps.config.outputs.web_image }}
+          build-args: |
+            ONECAMP_DOMAIN=${{ steps.config.outputs.parent_domain }}
+            WORKSPACE_HOST=${{ steps.config.outputs.workspace_host }}
+            API_HOST=${{ steps.config.outputs.api_host }}
+            MQTT_HOST=${{ steps.config.outputs.mqtt_host }}
+            COLLAB_HOST=${{ steps.config.outputs.collab_host }}
+            FILES_HOST=${{ steps.config.outputs.files_host }}
+            RTC_HOST=${{ steps.config.outputs.rtc_host }}
+            TURN_HOST=${{ steps.config.outputs.turn_host }}
+            PRODUCT_SITE=https://onemana.dev
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Build collaboration service image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend/other-services/collaboration-service
+          file: Dockerfile
+          platforms: ${{ steps.config.outputs.platform }}
+          load: true
+          tags: ${{ steps.config.outputs.collab_image }}
+          cache-from: type=gha,scope=collab
+          cache-to: type=gha,mode=max,scope=collab
+
+      - name: Build transcription agent image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend/livekit-agent
+          file: Dockerfile
+          platforms: ${{ steps.config.outputs.platform }}
+          load: true
+          tags: ${{ steps.config.outputs.agent_image }}
+          cache-from: type=gha,scope=agent
+          cache-to: type=gha,mode=max,scope=agent
+
+      - name: Build code runner image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend/other-services/code-runner
+          file: Dockerfile
+          platforms: ${{ steps.config.outputs.platform }}
+          load: true
+          tags: ${{ steps.config.outputs.code_runner_image }}
+          cache-from: type=gha,scope=code-runner
+          cache-to: type=gha,mode=max,scope=code-runner
+
+      - name: Export image archives and checksums
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          ARCH: ${{ steps.config.outputs.arch }}
+          GO_IMAGE: ${{ steps.config.outputs.go_image }}
+          WEB_IMAGE: ${{ steps.config.outputs.web_image }}
+          COLLAB_IMAGE: ${{ steps.config.outputs.collab_image }}
+          AGENT_IMAGE: ${{ steps.config.outputs.agent_image }}
+          CODE_RUNNER_IMAGE: ${{ steps.config.outputs.code_runner_image }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          export_image() {
+            local name="$1" image="$2"
+            local file="dist/${name}-${RELEASE_TAG}-${ARCH}.tar.gz"
+            docker save "$image" | gzip -9 > "$file"
+            sha256sum "$file" > "${file}.sha256"
+          }
+          export_image go-service "$GO_IMAGE"
+          export_image web "$WEB_IMAGE"
+          export_image collaboration-service "$COLLAB_IMAGE"
+          export_image agent "$AGENT_IMAGE"
+          export_image code-runner "$CODE_RUNNER_IMAGE"
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          cp dist/SHA256SUMS "dist/SHA256SUMS-${RELEASE_TAG}-${ARCH}"
+
+      - name: Assemble deployment bundle and validate Compose
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          ARCH: ${{ steps.config.outputs.arch }}
+          PLATFORM: ${{ steps.config.outputs.platform }}
+          GO_IMAGE: ${{ steps.config.outputs.go_image }}
+          WEB_IMAGE: ${{ steps.config.outputs.web_image }}
+          COLLAB_IMAGE: ${{ steps.config.outputs.collab_image }}
+          AGENT_IMAGE: ${{ steps.config.outputs.agent_image }}
+          CODE_RUNNER_IMAGE: ${{ steps.config.outputs.code_runner_image }}
+        run: |
+          set -euo pipefail
+          bundle_name="onecamp-deploy-${RELEASE_TAG}-${ARCH}"
+          bundle="dist/${bundle_name}"
+          mkdir -p "$bundle/deploy" "$bundle/scripts"
+          cp backend/distribute-compose.yml "$bundle/sample-compose.yml"
+          cp backend/Makefile-distribute "$bundle/Makefile"
+          cp backend/distribute-Dockerfile "$bundle/Dockerfile"
+          cp backend/.sample.env "$bundle/.sample.env"
+          cp backend/.dockerignore "$bundle/.dockerignore"
+          cp backend/livekit.yaml.sample "$bundle/livekit.yaml.sample"
+          cp -R backend/migrations backend/ch-docker backend/emqx backend/livekit-agent backend/other-services "$bundle/"
+          cp backend/deploy/domains.env backend/deploy/install-release.sh backend/deploy/SHA256SUMS "$bundle/deploy/"
+          cp backend/scripts/render-domains.sh "$bundle/scripts/"
+          chmod +x "$bundle/deploy/install-release.sh" "$bundle/scripts/render-domains.sh"
+          printf '%s\n' "$RELEASE_TAG" > "$bundle/version.txt"
+
+          cat > "$bundle/deploy/images.env" <<EOF
+          USE_PREBUILT_IMAGES=1
+          GO_SERVICE_IMAGE=${GO_IMAGE}
+          WEB_IMAGE=${WEB_IMAGE}
+          COLLAB_IMAGE=${COLLAB_IMAGE}
+          AGENT_IMAGE=${AGENT_IMAGE}
+          CODE_RUNNER_IMAGE=${CODE_RUNNER_IMAGE}
+          EOF
+          sed -i 's/^          //' "$bundle/deploy/images.env"
+
+          assets=(
+            "go-service-${RELEASE_TAG}-${ARCH}.tar.gz"
+            "web-${RELEASE_TAG}-${ARCH}.tar.gz"
+            "collaboration-service-${RELEASE_TAG}-${ARCH}.tar.gz"
+            "agent-${RELEASE_TAG}-${ARCH}.tar.gz"
+            "code-runner-${RELEASE_TAG}-${ARCH}.tar.gz"
+          )
+          {
+            echo "RELEASE_REPO=${GITHUB_REPOSITORY}"
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "PLATFORM=${PLATFORM}"
+            printf 'ASSET_NAMES=('
+            printf '"%s" ' "${assets[@]}"
+            echo ')'
+          } > "$bundle/deploy/release.env"
+
+          (
+            cd "$bundle"
+            cp .sample.env .env
+            make apply-domains apply-images >/dev/null
+            docker compose --env-file .env --project-name onecamp \
+              --profile web --profile transcription --profile code-execution \
+              -f sample-compose.yml config --quiet
+            rm -f .env livekit.yaml compose.yml
+          )
+          tar -C dist -czf "dist/${bundle_name}.tar.gz" "$bundle_name"
+          (cd dist && sha256sum "${bundle_name}.tar.gz" > "${bundle_name}.tar.gz.sha256")
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          ARCH: ${{ steps.config.outputs.arch }}
+          PLATFORM: ${{ steps.config.outputs.platform }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          # OneCamp 自托管完整版 ${RELEASE_TAG}
+
+          本版本包含自编译后端、简体中文前端、协作服务、转录 Agent 和代码沙箱镜像，已移除后端商业/套餐限制。
+
+          - 平台：\`${PLATFORM}\`
+          - 域名配置：\`app.by9700.dev\`、\`core.by9700.dev\`、\`mqtt.by9700.dev\`、\`collab.by9700.dev\`、\`files.by9700.dev\`、\`rtc.by9700.dev\`、\`turn.by9700.dev\`、\`edge.by9700.dev\`
+          - 后端：不限制成员数，SSO/LDAP/SCIM/审计导出全部开放
+          - 前端：简体中文官方 i18n 语言包，移除套餐锁定与升级提示
+
+          ## 安装
+
+          下载并解压 \`onecamp-deploy-${RELEASE_TAG}-${ARCH}.tar.gz\`，执行：
+
+          \`\`\`bash
+          cd onecamp-deploy-${RELEASE_TAG}-${ARCH}
+          ./deploy/install-release.sh admin@example.com
+          \`\`\`
+
+          脚本会从本 Release 下载并校验全部镜像、加载镜像、应用 \`deploy/domains.env\`，然后启动完整栈。
+
+          ## DNS 与端口
+
+          将以下记录指向服务器公网 IP：\`app\`、\`core\`、\`mqtt\`、\`collab\`、\`files\`、\`rtc\`、\`turn\`、\`edge\`（均为 \`by9700.dev\` 的子域名）。其中 \`turn\` 只能 DNS-only，不能代理。
+
+          防火墙放行 TCP 80/443/3478/7881，以及 UDP 3478/50000-50100。
+
+          首次初始化：\`https://app.by9700.dev/admin-setup\`。
+          EOF
+
+          shopt -s nullglob
+          files=(dist/*.tar.gz dist/*.sha256 dist/SHA256SUMS-*)
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "OneCamp Full ${RELEASE_TAG} (简体中文自托管版)" \
+              --notes-file release-notes.md
+          fi

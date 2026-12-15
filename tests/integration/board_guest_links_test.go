@@ -532,8 +532,8 @@ func TestM6_EveryRoleOnThePlanFree(t *testing.T) {
 	prev := helpers.SeatLimit
 	t.Cleanup(func() { helpers.SeatLimit = prev })
 	helpers.SeatLimit = "25"
-	if !helpers.OnFreePlan() {
-		t.Fatal("the workspace should be on the free plan")
+	if helpers.OnFreePlan() {
+		t.Fatal("this build must not have a free plan")
 	}
 	w := newLinkWorld(t)
 	for _, role := range []string{"view", "comment", "edit"} {

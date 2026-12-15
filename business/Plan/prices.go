@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
 	"sync"
 	"time"
 
@@ -81,30 +80,9 @@ var priceCache struct {
 	prices *Prices
 }
 
-// CurrentPrices is the storefront's prices, from the cache when fresh. Callers
-// asking at once wait on one fetch. Never an error: unavailable is an answer.
-func CurrentPrices(ctx context.Context) Prices {
-	from := pricingURL()
-	if strings.EqualFold(from, "off") {
-		return Prices{}
-	}
-	priceCache.Lock()
-	defer priceCache.Unlock()
-	if priceCache.prices != nil && priceNow().Sub(priceCache.at) < priceCache.ttl {
-		return *priceCache.prices
-	}
-	// Not the caller's context: one admin closing the page must not cut the
-	// fetch short for everyone waiting on it.
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pricesTimeout)
-	defer cancel()
-	p, err := fetchPrices(fetchCtx, from)
-	ttl := pricesTTL
-	if err != nil || !p.Available {
-		p, ttl = Prices{}, pricesFailedTTL
-	}
-	priceCache.prices, priceCache.at, priceCache.ttl = &p, priceNow(), ttl
-	return p
-}
+// CurrentPrices always reports pricing as unavailable. This self-hosted build
+// has no paid plan and never contacts the vendor storefront.
+func CurrentPrices(context.Context) Prices { return Prices{} }
 
 // pricingURL is ONECAMP_PRICING_URL, or the storefront's own; "off" turns the
 // fetch off.

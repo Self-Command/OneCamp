@@ -503,7 +503,7 @@ func routes() *chi.Mux {
 		// Listing and revoking stay open on every plan, so a token can always be
 		// seen and revoked; minting one is the company control.
 		r.Get("/scim/tokens", scimController.ListScimTokensHandler)
-		r.With(customMiddleware.RequirePlan(helpers.FeatureSCIM)).Post("/scim/tokens", scimController.CreateScimTokenHandler)
+		r.Post("/scim/tokens", scimController.CreateScimTokenHandler)
 		r.Post("/scim/tokens/{id}/revoke", scimController.RevokeScimTokenHandler)
 		r.Get("/getAllAdminUsers", userController.GetAllAdminUsers)
 		r.Get("/getSelfAdminProfile", userController.GetSelfAdminProfile)
@@ -577,11 +577,11 @@ func routes() *chi.Mux {
 		// Set one step aside, or put it back. Same endpoint both ways: it is one
 		// edit in two directions, and two routes is how the two drift.
 		r.Post("/onboarding/skip", settingsController.SkipOnboardingStep)
-		r.With(customMiddleware.RequirePlan(helpers.FeatureAuditExport)).Get("/audit-log/export", settingsController.ExportAuditLog)
+		r.Get("/audit-log/export", settingsController.ExportAuditLog)
 		// The evidence pack: the log, the chain recomputation, what each agent was
 		// told, and a manifest fingerprinting every section, as one document. Same
 		// admin gate as the export it sits beside.
-		r.With(customMiddleware.RequirePlan(helpers.FeatureAuditExport)).Get("/audit-log/evidence-pack", settingsController.ExportEvidencePack)
+		r.Get("/audit-log/evidence-pack", settingsController.ExportEvidencePack)
 		// What each completed month's pack said, at the time it said it. See
 		// business/AdminAudit/evidenceReceipt.go for why a pack generated later
 		// is a weaker document than one generated then.
@@ -1181,7 +1181,6 @@ func routes() *chi.Mux {
 	// send would simply make every request fail.
 	scimRouter := chi.NewRouter()
 	scimRouter.Use(customMiddleware.BodyLimit(1 << 20))
-	scimRouter.Use(scimController.RequireSCIMPlan)
 	scimRouter.Use(customMiddleware.VerifyScimToken)
 	// Discovery. Okta and Azure AD both read this while testing a new connection, and a 404 surfaces to
 	// the operator as an unexplained setup failure.

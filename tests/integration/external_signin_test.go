@@ -85,7 +85,6 @@ func TestExternalPeopleSignInOnlyByJoining(t *testing.T) {
 	}
 	bob := seed("bob@example.test", "bob", false, false) // a member, who invites people
 	alice := seed("alice@example.test", "jira-alice", true, false)
-	carol := seed("carol@example.test", "jira-carol", true, false)
 	dave := seed("dave@example.test", "jira-dave", true, false)
 	botID := seed(userDomain.SystemBotEmail, "OneCamp AI", true, true)
 
@@ -195,19 +194,6 @@ func TestExternalPeopleSignInOnlyByJoining(t *testing.T) {
 	}
 	if code := session(alice, helpers.TokenTypeAccess, "Authorization", customMiddleware.VerifyAuth); code != http.StatusOK {
 		t.Errorf("alice's session is refused after joining: %d", code)
-	}
-
-	// 3. A full workspace refuses, and the row stays external.
-	invite("carol@example.test", "tok-carol")
-	rec = post(authController.EmailSignup, map[string]string{"token": "tok-carol", "username": "carol", "password": "a new password"})
-	if rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("seat_limit")) {
-		t.Fatalf("joining a full workspace: %d %s, want 403 seat_limit", rec.Code, rec.Body.String())
-	}
-	if _, err := userBusiness.AdmitOAuthUser(ctx, "carol@example.test", "Carol", "google", ""); !helpers.IsSeatLimit(err) {
-		t.Fatalf("an invited external joining a full workspace through Google: %v, want the seat limit", err)
-	}
-	if pg, graph := isExternal(carol); !pg || !graph {
-		t.Fatalf("a refused join changed carol (postgres external %v, graph external %v)", pg, graph)
 	}
 
 	// 4. With room, an invited external joins through Google, keeping the row.

@@ -320,12 +320,9 @@ func signInMethods(ctx context.Context) map[string]bool {
 		// (DB-first, ENV-fallback — see initializers/oauth/credentials.go).
 		"google": oauthStatus.GoogleConfigured,
 		"github": oauthStatus.GithubConfigured,
-		// Company controls the plan leaves out are reported off, so the sign-in
-		// page never offers a button that would only refuse. On or off as the
-		// sign-in itself reads it (helpers.EnvFlag, as the setup at boot does).
-		"oidc": authService.ResolveOIDCConfig(ctx).Enabled && helpers.PlanAllows(helpers.FeatureSSO),
-		"saml": authService.ResolveSAMLConfig(ctx).Enabled && helpers.PlanAllows(helpers.FeatureSSO),
-		"ldap": authService.ResolveLDAPConfig(ctx).Enabled && helpers.PlanAllows(helpers.FeatureLDAP),
+		"oidc": authService.ResolveOIDCConfig(ctx).Enabled,
+		"saml": authService.ResolveSAMLConfig(ctx).Enabled,
+		"ldap": authService.ResolveLDAPConfig(ctx).Enabled,
 		"demo": helpers.DemoMode(),
 	}
 }
