@@ -39,6 +39,12 @@ ANTIVIRUS_PROFILE := $(if $(strip $(CLAMAV_HOST)),--profile antivirus,)
 # Transcribing calls on this server (the bundled Whisper and the agent that
 # joins calls) is sticky the same way: STT_LOCAL in .env, set by `make stt_up`.
 TRANSCRIPTION_PROFILE := $(if $(filter 1 true yes on,$(STT_LOCAL)),--profile transcription,)
+# Optional full-stack add-ons. The default deployment is the minimal core stack
+# behind host Nginx, so all four stay off unless explicitly enabled in .env.
+EDGE_PROFILE := $(if $(filter 1 true yes on,$(ENABLE_EDGE)),--profile edge,)
+CALLS_PROFILE := $(if $(filter 1 true yes on,$(ENABLE_CALLS)),--profile calls,)
+RECORDING_PROFILE := $(if $(filter 1 true yes on,$(ENABLE_RECORDING)),--profile recording,)
+OBSERVABILITY_PROFILE := $(if $(filter 1 true yes on,$(ENABLE_OBSERVABILITY)),--profile observability,)
 
 # SELF is this makefile, for the targets that call each other.
 #
@@ -70,7 +76,7 @@ SELF := $(firstword $(MAKEFILE_LIST))
 # simply absent fails with "no such file", which is the honest error.
 STACK_FILE := $(firstword $(wildcard sample-compose.yml compose.yml distribute-compose.yml) sample-compose.yml)
 
-COMPOSE = docker compose --env-file .env --project-name onecamp $(LOCAL_AI_PROFILE) $(WEB_PROFILE) $(ANTIVIRUS_PROFILE) $(TRANSCRIPTION_PROFILE) -f $(STACK_FILE)
+COMPOSE = docker compose --env-file .env --project-name onecamp $(LOCAL_AI_PROFILE) $(WEB_PROFILE) $(ANTIVIRUS_PROFILE) $(TRANSCRIPTION_PROFILE) $(EDGE_PROFILE) $(CALLS_PROFILE) $(RECORDING_PROFILE) $(OBSERVABILITY_PROFILE) -f $(STACK_FILE)
 GO_SERVICE_IMAGE ?= go_service_onecamp_onemana:1.0
 WEB_IMAGE ?= onecamp_web:local
 COLLAB_IMAGE ?= onecamp/collaboration-service:local
@@ -829,12 +835,31 @@ apply-images:
 	@$(ENV_WRITER) values="$$(sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$$/d' "$(IMAGES_FILE)")" || exit 1; \
 	for kv in $$values; do \
 		key=$${kv%%=*}; value=$${kv#*=}; \
-		case "$$key" in USE_PREBUILT_IMAGES|GO_SERVICE_IMAGE|WEB_IMAGE|COLLAB_IMAGE|AGENT_IMAGE|CODE_RUNNER_IMAGE) ;; \
+		case "$$key" in USE_PREBUILT_IMAGES|GO_SERVICE_IMAGE|WEB_IMAGE|COLLAB_IMAGE|AGENT_IMAGE|CODE_RUNNER_IMAGE|CLAMAV_HOST|AI_LOCAL_MODELS|STT_LOCAL|ENABLE_EDGE|ENABLE_CALLS|ENABLE_RECORDING|ENABLE_OBSERVABILITY|TUNE_MANUAL) ;; \
 			*) echo "ERROR: unsupported key in $(IMAGES_FILE): $$key" >&2; exit 1 ;; \
 		esac; \
 		env_set "$$key" "$$value"; \
 	done; \
 	echo "  applied prebuilt image tags from $(IMAGES_FILE)"
+
+.PHONY: code-runner-up code-runner-down generate-code-runner-token
+code-runner-up:
+	@test -f .env || { echo "ERROR: .env not found. Install the stack first." >&2; exit 1; }
+	@if ! grep -qE '^CODE_RUNNER_TOKEN=.+' .env; then \
+		$(MAKE) -f $(SELF) --no-print-directory generate-code-runner-token; \
+	fi
+	@docker image inspect "$(CODE_RUNNER_IMAGE)" >/dev/null 2>&1 || { echo "ERROR: prebuilt image $(CODE_RUNNER_IMAGE) is not loaded. Run deploy/start-code-runner.sh." >&2; exit 1; }
+	@$(COMPOSE) --profile code-execution up -d --no-build code-runner
+	@echo "  code-runner is running for on-demand code execution."
+	@echo "  In Admin > AI, use sandbox URL http://code-runner:9099/run and the CODE_RUNNER_TOKEN value from .env."
+
+generate-code-runner-token:
+	@$(call set_env_sh,CODE_RUNNER_TOKEN,$$(openssl rand -hex 24))
+	@echo "  generated CODE_RUNNER_TOKEN"
+
+code-runner-down:
+	@$(COMPOSE) --profile code-execution stop code-runner
+	@echo "  code-runner stopped"
 
 replace-domain:
 	@echo "ERROR: replace-domain is disabled in this build. Edit $(DOMAINS_FILE), then run: make apply-domains" >&2
@@ -2523,7 +2548,7 @@ build_restart_all:
 	@$(MAKE) -f $(SELF) --no-print-directory archive-dates
 	@if [ -n "$(PREBUILT)" ]; then \
 		echo "▶ using preloaded images (USE_PREBUILT_IMAGES=$(USE_PREBUILT_IMAGES))"; \
-		for image in "$(IMAGE)" "$(COLLAB_IMAGE)" "$(AGENT_IMAGE)" "$(CODE_RUNNER_IMAGE)" $(if $(WEB_PROFILE),"$(WEB_IMAGE)",); do \
+		for image in "$(IMAGE)" "$(COLLAB_IMAGE)" $(if $(WEB_PROFILE),"$(WEB_IMAGE)",) $(if $(TRANSCRIPTION_PROFILE),"$(AGENT_IMAGE)",); do \
 			docker image inspect "$$image" >/dev/null 2>&1 || { echo "ERROR: missing prebuilt image $$image; load all release archives first." >&2; exit 1; }; \
 		done; \
 	else \

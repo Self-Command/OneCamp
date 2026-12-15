@@ -45,8 +45,6 @@ services:
     # that had been misspelt since it was written.
     networks:
       - onecamp-shared-net
-    depends_on:
-      - traefik
 
   zero:
     logging: *default-logging
@@ -137,6 +135,8 @@ services:
       - ./data/emqx_data/data:/opt/emqx/data
       - ./data/emqx_data/log:/opt/emqx/log
       - ./data/emqx_data/mnesia:/opt/emqx/mnesia # Volume mount for persisting data to the hard disk
+    ports:
+      - "127.0.0.1:${MQTT_WS_PORT:-23003}:8083"
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik-public
@@ -159,8 +159,6 @@ services:
     networks:
       - onecamp-shared-net
       - traefik-public
-    depends_on:
-      - traefik
 
   minio:
     logging: *default-logging
@@ -202,6 +200,8 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
+    ports:
+      - "127.0.0.1:${FILES_PORT:-23004}:9000"
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik-public
@@ -223,8 +223,6 @@ services:
     networks:
       - onecamp-shared-net
       - traefik-public
-    depends_on:
-      - traefik
 
   # ---------------------------------------------------------------------------
   # minio-init — the upload bucket and the API's access key, made once.
@@ -297,12 +295,11 @@ services:
       - ./data/opensearch/snapshots:/usr/share/opensearch/snapshots
     networks:
       - onecamp-shared-net
-    depends_on:
-      - traefik
 
 
   opensearch-dashboards:
     logging: *default-logging
+    profiles: ["observability"]
     restart: unless-stopped
     image: opensearchproject/opensearch-dashboards:${OPENSEARCH_VERSION:-3.6.0} # Make sure the version of opensearch-dashboards matches the version of opensearch installed on other nodes
     container_name: opensearch-dashboards
@@ -318,8 +315,6 @@ services:
       OPENSEARCH_HOSTS: '["https://opensearch-node1:9200","https://opensearch-node2:9200"]' # Define the OpenSearch nodes that OpenSearch Dashboards will query
     networks:
       - onecamp-shared-net
-    depends_on:
-      - traefik
 
   redis:
     logging: *default-logging
@@ -367,8 +362,6 @@ services:
     # that had been misspelt since it was written.
     networks:
       - onecamp-shared-net
-    depends_on:
-      - traefik
 
   go-service:
     logging: *default-logging
@@ -403,6 +396,8 @@ services:
     volumes:
       - ./saml:/app/saml:ro
       - ./ldap:/app/ldap:ro
+    ports:
+      - "127.0.0.1:${API_PORT:-23001}:3000"
     labels:
       - traefik.enable=true
       - traefik.docker.network=traefik-public
@@ -455,8 +450,6 @@ services:
     # with no restart. Waiting on minio-init meant a MinIO that never got healthy,
     # or a root password it refused, kept the whole workspace down.
     depends_on:
-      traefik:
-        condition: service_started
       postgres:
         condition: service_healthy
       redis:
@@ -885,6 +878,8 @@ services:
       - traefik.http.routers.web-https.tls.certresolver=le
     networks:
       - traefik-public
+    ports:
+      - "127.0.0.1:${WEB_PORT:-23000}:3000"
     logging:
       driver: json-file
       options:
@@ -916,6 +911,7 @@ services:
   # ---------------------------------------------------------------------------
   livekit:
     logging: *default-logging
+    profiles: ["calls"]
     image: livekit/livekit-server:v1.11.0
     command: --config /livekit.yaml
     restart: unless-stopped
@@ -981,6 +977,7 @@ services:
   # ---------------------------------------------------------------------------
   egress:
     logging: *default-logging
+    profiles: ["recording"]
     image: livekit/egress:v1.12.0
     restart: unless-stopped
     environment:
@@ -1031,6 +1028,8 @@ services:
       - GO_BACKEND_URL=http://go-service:3000
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - REDIS_PASSWORD=${REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${COLLAB_PORT:-23002}:1234"
     depends_on:
       redis:
         condition: service_healthy
@@ -1049,6 +1048,7 @@ services:
 
   traefik:
     logging: *default-logging
+    profiles: ["edge"]
     # AN EXACT PATCH, NEVER BELOW v3.6.7. This was traefik:v3.0 (3.0.4), whose
     # Docker provider asks the daemon for API 1.24. Docker Engine 29 refuses
     # anything older than 1.40, so on a server with current Docker (what

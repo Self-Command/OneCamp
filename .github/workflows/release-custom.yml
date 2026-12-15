@@ -125,14 +125,6 @@ jobs:
             asset: collaboration-service
             scope: collab
             frontend: false
-          - name: agent
-            kind: generic
-            context: backend/livekit-agent
-            dockerfile: backend/livekit-agent/Dockerfile
-            image: onecamp/agent
-            asset: agent
-            scope: agent
-            frontend: false
           - name: code-runner
             kind: generic
             context: backend/other-services/code-runner
@@ -259,8 +251,10 @@ jobs:
           ARCH: ${{ needs.prepare.outputs.arch }}
         run: |
           set -euo pipefail
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
-          cp dist/SHA256SUMS "dist/SHA256SUMS-${RELEASE_TAG}-${ARCH}"
+          (cd dist && sha256sum go-service-*.tar.gz web-*.tar.gz collaboration-service-*.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum code-runner-*.tar.gz > SHA256SUMS-code-runner)
+          cp dist/SHA256SUMS "dist/SHA256SUMS-core-${RELEASE_TAG}-${ARCH}"
+          cp dist/SHA256SUMS-code-runner "dist/SHA256SUMS-code-runner-${RELEASE_TAG}-${ARCH}"
 
       - name: Assemble deployment bundle and validate Compose
         shell: bash
@@ -272,7 +266,7 @@ jobs:
           set -euo pipefail
           bundle_name="onecamp-deploy-${RELEASE_TAG}-${ARCH}"
           bundle="dist/${bundle_name}"
-          mkdir -p "$bundle/deploy" "$bundle/scripts"
+          mkdir -p "$bundle/deploy/nginx" "$bundle/scripts"
           cp backend/distribute-compose.yml "$bundle/sample-compose.yml"
           cp backend/Makefile-distribute "$bundle/Makefile"
           cp backend/distribute-Dockerfile "$bundle/Dockerfile"
@@ -280,10 +274,12 @@ jobs:
           cp backend/.dockerignore "$bundle/.dockerignore"
           cp backend/livekit.yaml.sample "$bundle/livekit.yaml.sample"
           cp -R backend/migrations backend/ch-docker backend/emqx backend/livekit-agent backend/other-services "$bundle/"
-          cp backend/deploy/domains.env backend/deploy/install-release.sh "$bundle/deploy/"
+          cp backend/deploy/domains.env backend/deploy/install-release.sh backend/deploy/start-code-runner.sh "$bundle/deploy/"
+          cp backend/deploy/nginx/by9700.dev.conf "$bundle/deploy/nginx/by9700.dev.conf"
           cp dist/SHA256SUMS "$bundle/deploy/SHA256SUMS"
+          cp dist/SHA256SUMS-code-runner "$bundle/deploy/SHA256SUMS-code-runner"
           cp backend/scripts/render-domains.sh "$bundle/scripts/"
-          chmod +x "$bundle/deploy/install-release.sh" "$bundle/scripts/render-domains.sh"
+          chmod +x "$bundle/deploy/install-release.sh" "$bundle/deploy/start-code-runner.sh" "$bundle/scripts/render-domains.sh"
           printf '%s\n' "$RELEASE_TAG" > "$bundle/version.txt"
 
           cat > "$bundle/deploy/images.env" <<EOF
@@ -291,8 +287,15 @@ jobs:
           GO_SERVICE_IMAGE=onecamp/go-service:${RELEASE_TAG}
           WEB_IMAGE=onecamp/web:${RELEASE_TAG}
           COLLAB_IMAGE=onecamp/collaboration-service:${RELEASE_TAG}
-          AGENT_IMAGE=onecamp/agent:${RELEASE_TAG}
           CODE_RUNNER_IMAGE=onecamp/code-runner:${RELEASE_TAG}
+          CLAMAV_HOST=
+          AI_LOCAL_MODELS=0
+          STT_LOCAL=0
+          ENABLE_EDGE=0
+          ENABLE_CALLS=0
+          ENABLE_RECORDING=0
+          ENABLE_OBSERVABILITY=0
+          TUNE_MANUAL=1
           EOF
           sed -i 's/^          //' "$bundle/deploy/images.env"
 
@@ -300,13 +303,12 @@ jobs:
             "go-service-${RELEASE_TAG}-${ARCH}.tar.gz"
             "web-${RELEASE_TAG}-${ARCH}.tar.gz"
             "collaboration-service-${RELEASE_TAG}-${ARCH}.tar.gz"
-            "agent-${RELEASE_TAG}-${ARCH}.tar.gz"
-            "code-runner-${RELEASE_TAG}-${ARCH}.tar.gz"
           )
           {
             echo "RELEASE_REPO=${GITHUB_REPOSITORY}"
             echo "RELEASE_TAG=${RELEASE_TAG}"
             echo "PLATFORM=${PLATFORM}"
+            echo "CODE_RUNNER_ASSET=code-runner-${RELEASE_TAG}-${ARCH}.tar.gz"
             printf 'ASSET_NAMES=('
             printf '"%s" ' "${assets[@]}"
             echo ')'
@@ -317,7 +319,7 @@ jobs:
             cp .sample.env .env
             make apply-domains apply-images >/dev/null
             docker compose --env-file .env --project-name onecamp \
-              --profile web --profile transcription --profile code-execution \
+              --profile web \
               -f sample-compose.yml config --quiet
             rm -f .env livekit.yaml compose.yml
           )
@@ -335,31 +337,32 @@ jobs:
         run: |
           set -euo pipefail
           cat > release-notes.md <<EOF
-          # 自托管完整版 ${RELEASE_TAG}
+          # 低配自托管版 ${RELEASE_TAG}
 
-          本版本包含自编译后端、简体中文前端、文档协作服务、转录 Agent 和代码沙箱镜像，已移除后端商业/套餐限制。
+          本版本面向复用宿主机 Nginx 的低配服务器：不运行 Traefik、OpenSearch Dashboards、ClamAV、音视频会议、录制和本地模型；默认只启动最小核心栈。
 
           - 平台：\`${PLATFORM}\`
-          - 域名：\`app.by9700.dev\`、\`core.by9700.dev\`、\`mqtt.by9700.dev\`、\`collab.by9700.dev\`、\`files.by9700.dev\`、\`rtc.by9700.dev\`、\`turn.by9700.dev\`、\`edge.by9700.dev\`
+          - 域名：\`app.by9700.dev\`、\`core.by9700.dev\`、\`mqtt.by9700.dev\`、\`collab.by9700.dev\`、\`files.by9700.dev\`
           - 后端：不限制成员数，SSO/LDAP/SCIM/审计导出全部开放
           - 前端：简体中文官方 i18n 语言包，移除套餐锁定与升级提示
+          - 第三方 AI API/Key 可用，无需在服务器部署 Ollama 等模型引擎
+
+          ## Nginx 入口
+
+          解压部署包后，将 \`deploy/nginx/by9700.dev.conf\` 安装到宿主机 Nginx，并确保证书 \`/etc/letsencrypt/live/by9700-ring/\` 已签发。核心服务只监听本机回环端口 \`23000-23004\`。
 
           ## 安装
-
-          下载并解压 \`onecamp-deploy-${RELEASE_TAG}-${ARCH}.tar.gz\`，执行：
 
           \`\`\`bash
           cd onecamp-deploy-${RELEASE_TAG}-${ARCH}
           ./deploy/install-release.sh admin@example.com
           \`\`\`
 
-          脚本会从本 Release 下载并校验全部镜像、加载镜像、应用 \`deploy/domains.env\`，然后启动完整栈。
+          安装脚本只下载并加载核心镜像：Go 后端、Web 前端、文档协作服务。
 
-          ## DNS 与端口
+          ## 按需启用代码执行
 
-          将以下记录指向服务器公网 IP：\`app\`、\`core\`、\`mqtt\`、\`collab\`、\`files\`、\`rtc\`、\`turn\`、\`edge\`（均为 \`by9700.dev\` 的子域名）。其中 \`turn\` 只能 DNS-only，不能代理。
-
-          防火墙放行 TCP 80/443/3478/7881，以及 UDP 3478/50000-50100。
+          需要 Agent 执行代码时运行 \`./deploy/start-code-runner.sh\`；不用时运行 \`make code-runner-down\`，空闲时不占常驻内存。
 
           首次初始化：\`https://app.by9700.dev/admin-setup\`。
           EOF
